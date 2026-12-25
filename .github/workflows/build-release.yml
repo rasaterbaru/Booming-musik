@@ -20,7 +20,6 @@ jobs:
 
       - name: Mode Hybrid (Pilih ZIP Terbaru & Bersihkan ZIP Lama di Repo)
         run: |
-          # Cari file .zip berdasarkan waktu commit terbaru di Git
           LATEST_ZIP=""
           for f in *.zip; do
             [ -e "$f" ] || continue
@@ -32,7 +31,6 @@ jobs:
             LATEST_ZIP=$(sort -nr zip_list.txt | head -n 1 | cut -d' ' -f2-)
             echo "Menggunakan ZIP terbaru: $LATEST_ZIP"
 
-            # Hapus file ZIP lama lainnya dari repositori GitHub secara permanen
             OLD_ZIPS=$(sort -nr zip_list.txt | tail -n +2 | cut -d' ' -f2-)
             if [ -n "$OLD_ZIPS" ]; then
               git config user.name "github-actions[bot]"
@@ -46,7 +44,6 @@ jobs:
             fi
             rm -f zip_list.txt
 
-            # Ekstrak ZIP terbaru untuk proses build
             unzip -q -o "$LATEST_ZIP" -d extracted_proj
             rm -f "$LATEST_ZIP"
             SUBDIR=$(find extracted_proj -mindepth 1 -maxdepth 1 -type d)
@@ -91,11 +88,18 @@ jobs:
       - name: Build APK Release (Varian GitHub)
         run: ./gradlew assembleGithubRelease --stacktrace
 
-      - name: Zipalign & Tandatangani APK Final
+      - name: Zipalign & Tandatangani APK Final (Khusus arm64 / Universal)
         run: |
           BUILD_TOOLS_DIR=$(find $ANDROID_HOME/build-tools -maxdepth 1 -type d | sort -V | tail -n 1)
-          RAW_APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-          echo "Memproses APK: $RAW_APK"
+          # Prioritaskan APK arm64-v8a atau universal agar kompatibel di HP modern
+          RAW_APK=$(find app/build/outputs/apk -name "*arm64-v8a*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            RAW_APK=$(find app/build/outputs/apk -name "*universal*.apk" | head -n 1)
+          fi
+          if [ -z "$RAW_APK" ]; then
+            RAW_APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          fi
+          echo "Memproses APK terpilih: $RAW_APK"
           $BUILD_TOOLS_DIR/zipalign -v -p 4 "$RAW_APK" app-aligned.apk
           $BUILD_TOOLS_DIR/apksigner sign \
             --ks release-key.jks \
@@ -110,7 +114,7 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: BoomingMusic Mod v1.0.${{ github.run_number }}
-          body: "APK Final siap instal (Signed Release). Dibangun otomatis pada build #${{ github.run_number }}."
+          body: "APK Final arm64 siap instal (Signed Release). Dibangun otomatis pada build #${{ github.run_number }}."
           files: BoomingMusic-Mod-Final.apk
           draft: false
           prerelease: false
