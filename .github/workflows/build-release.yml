@@ -1,0 +1,91 @@
+name: Build & Publish BoomingMusic APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repositori
+        uses: actions/checkout@v4
+
+      - name: Mode Hybrid (Ekstrak ZIP Nama Bebas jika Ada)
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Ditemukan file ZIP: $ZIP_FILE, mengekstrak..."
+            unzip -q -o "$ZIP_FILE" -d extracted_proj
+            rm -f "$ZIP_FILE"
+            # Jika isi ZIP terbungkus dalam satu folder utama, pindahkan isinya ke root
+            SUBDIR=$(find extracted_proj -mindepth 1 -maxdepth 1 -type d)
+            COUNT=$(find extracted_proj -mindepth 1 -maxdepth 1 | wc -l)
+            if [ "$COUNT" -eq 1 ] && [ -n "$SUBDIR" ]; then
+              cp -rf "$SUBDIR"/. .
+            else
+              cp -rf extracted_proj/. .
+            fi
+            rm -rf extracted_proj
+          else
+            echo "Tidak ada file ZIP di root, menggunakan struktur folder langsung."
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Beri Izin Eksekusi gradlew
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+          fi
+
+      - name: Buat Keystore Otomatis
+        run: |
+          keytool -genkeypair -v \
+            -keystore release-key.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias mykey \
+            -storepass 123456 \
+            -keypass 123456 \
+            -dname "CN=BoomingMod, OU=Dev, O=Custom, L=ID, ST=ID, C=ID"
+
+      - name: Build APK Release (Varian GitHub)
+        run: ./gradlew assembleGithubRelease --stacktrace
+
+      - name: Zipalign & Tandatangani APK Final
+        run: |
+          BUILD_TOOLS_DIR=$(find $ANDROID_HOME/build-tools -maxdepth 1 -type d | sort -V | tail -n 1)
+          RAW_APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "Memproses APK: $RAW_APK"
+          $BUILD_TOOLS_DIR/zipalign -v -p 4 "$RAW_APK" app-aligned.apk
+          $BUILD_TOOLS_DIR/apksigner sign \
+            --ks release-key.jks \
+            --ks-key-alias mykey \
+            --ks-pass pass:123456 \
+            --key-pass pass:123456 \
+            --out BoomingMusic-Mod-Final.apk \
+            app-aligned.apk
+
+      - name: Publikasikan APK ke Halaman Utama (GitHub Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: BoomingMusic Mod v1.0.${{ github.run_number }}
+          body: "APK Final siap instal (Signed Release). Dibangun otomatis pada build #${{ github.run_number }}."
+          files: BoomingMusic-Mod-Final.apk
+          draft: false
+          prerelease: false
