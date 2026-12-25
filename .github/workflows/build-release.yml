@@ -15,14 +15,40 @@ jobs:
     steps:
       - name: Checkout Repositori
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Mode Hybrid (Ekstrak ZIP Nama Bebas jika Ada)
+      - name: Mode Hybrid (Pilih ZIP Terbaru & Bersihkan ZIP Lama di Repo)
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -iname "*.zip" | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Ditemukan file ZIP: $ZIP_FILE, mengekstrak..."
-            unzip -q -o "$ZIP_FILE" -d extracted_proj
-            rm -f "$ZIP_FILE"
+          # Cari file .zip berdasarkan waktu commit terbaru di Git
+          LATEST_ZIP=""
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            TS=$(git log -1 --format="%ct" -- "$f")
+            echo "$TS $f" >> zip_list.txt
+          done
+
+          if [ -f zip_list.txt ]; then
+            LATEST_ZIP=$(sort -nr zip_list.txt | head -n 1 | cut -d' ' -f2-)
+            echo "Menggunakan ZIP terbaru: $LATEST_ZIP"
+
+            # Hapus file ZIP lama lainnya dari repositori GitHub secara permanen
+            OLD_ZIPS=$(sort -nr zip_list.txt | tail -n +2 | cut -d' ' -f2-)
+            if [ -n "$OLD_ZIPS" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "github-actions[bot]@https://github.com"
+              echo "$OLD_ZIPS" | while IFS= read -r old; do
+                echo "Menghapus ZIP lama dari repo: $old"
+                git rm -f "$old"
+              done
+              git commit -m "Auto-clean: hapus file ZIP lama [skip ci]"
+              git push
+            fi
+            rm -f zip_list.txt
+
+            # Ekstrak ZIP terbaru untuk proses build
+            unzip -q -o "$LATEST_ZIP" -d extracted_proj
+            rm -f "$LATEST_ZIP"
             SUBDIR=$(find extracted_proj -mindepth 1 -maxdepth 1 -type d)
             COUNT=$(find extracted_proj -mindepth 1 -maxdepth 1 | wc -l)
             if [ "$COUNT" -eq 1 ] && [ -n "$SUBDIR" ]; then
